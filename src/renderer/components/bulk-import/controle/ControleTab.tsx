@@ -32,7 +32,12 @@ import {
   type ResolvedForCheck,
 } from './controle-logic';
 import { ControleResults } from './ControleResults';
-import { RoomCorrespondencePanel, type RoomTemplate, type TemplatesState } from './RoomCorrespondencePanel';
+import {
+  RoomCorrespondencePanel,
+  type CreationStatus,
+  type RoomTemplate,
+  type TemplatesState,
+} from './RoomCorrespondencePanel';
 import { SavedCorrespondencesDrawer } from './SavedCorrespondencesDrawer';
 import { StudentCorrespondencePanel } from './StudentCorrespondencePanel';
 
@@ -135,7 +140,7 @@ export function ControleTab({ fileData }: ControleTabProps) {
     byType: {},
   });
   /** creationKey → state of the room created for that value. */
-  const [creating, setCreating] = useState<Map<string, 'pending' | 'failed'>>(new Map());
+  const [creating, setCreating] = useState<Map<string, CreationStatus>>(new Map());
 
   useEffect(() => {
     generationRef.current += 1;
@@ -269,7 +274,7 @@ export function ControleTab({ fileData }: ControleTabProps) {
   const templatesFor = (c: RoomCategory): TemplatesState =>
     templates.state.status === 'ok' ? { status: 'ok', templates: templates.byType[c] ?? [] } : templates.state;
 
-  const setCreation = (k: string, v: 'pending' | 'failed' | null) =>
+  const setCreation = (k: string, v: CreationStatus | null) =>
     setCreating((prev) => {
       const next = new Map(prev);
       if (v === null) next.delete(k);
@@ -281,13 +286,32 @@ export function ControleTab({ fileData }: ControleTabProps) {
    * Queue one `createRoom` task. On success the room list is re-read (the create handler stores
    * the new room locally) and the value is linked to the new room, so it is resolved and stays so.
    */
-  const createRoom = (category: RoomCategory, key: string, label: string, name: string, templateId: string) => {
+  const createRoom = async (category: RoomCategory, key: string, label: string, name: string, templateId: string) => {
     const targetId = data?.targets[category];
     if (!targetId) return;
     const k = creationKey(category, key);
-    if (creating.get(k) === 'pending') return;
+    if (creating.has(k) && creating.get(k) !== 'failed') return;
     const gen = generationRef.current;
     setCreation(k, 'pending');
+    // The exact-name check runs on local rooms: during or after an incomplete sync they may be
+    // partial, and a room that exists in Hazu would be created a second time.
+    try {
+      const sync = await window.electronAPI.getControleSyncState();
+      if (sync.incomplete) {
+        if (gen === generationRef.current) {
+          setCreation(k, null);
+          setError(sync.message ?? 'synchronisation incomplète — synchronisez d\'abord');
+        }
+        return;
+      }
+    } catch (e) {
+      if (gen === generationRef.current) {
+        setCreation(k, null);
+        setError(`Lecture impossible : ${errMsg(e)}`);
+      }
+      return;
+    }
+    if (gen !== generationRef.current) return;
     addCreateRoomTask({
       roomName: name,
       templateId,
@@ -295,16 +319,18 @@ export function ControleTab({ fileData }: ControleTabProps) {
       onSuccess: (roomId) => {
         if (gen !== generationRef.current) return;
         Promise.all([window.electronAPI.getRooms(), window.electronAPI.getSetting('root_hazu_id')])
-          .then(([rooms, rootHazuId]) => {
+          .then(async ([rooms, rootHazuId]) => {
             if (gen !== generationRef.current) return;
             setData((d) => (d ? { ...d, ...roomData(rooms, rootHazuId) } : d));
-            return saveLinks([linkFromDecision(category, key, label, roomId, Date.now())]);
+            // saveLinks reports its own error and returns null; the room exists either way.
+            const saved = await saveLinks([linkFromDecision(category, key, label, roomId, Date.now())]);
+            if (gen === generationRef.current) setCreation(k, saved ? null : 'created');
           })
           .catch((e) => {
-            if (gen === generationRef.current) setError(`Lecture impossible : ${errMsg(e)}`);
-          })
-          .finally(() => {
-            if (gen === generationRef.current) setCreation(k, null);
+            // The room exists in Hazu: never offer to create it again.
+            if (gen !== generationRef.current) return;
+            setCreation(k, 'created');
+            setError(`Lecture impossible : ${errMsg(e)}`);
           });
       },
       onError: () => {

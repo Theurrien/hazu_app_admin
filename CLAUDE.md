@@ -1194,7 +1194,7 @@ are never candidates for the class column.
    the existing create handler, which stores the room locally and completes its class id and role
    groups — and the value reads « création en cours » and cannot be queued again. On success the
    rooms are re-read and the value is **saved** as linked to the new room id; on failure it reads
-   « création en échec — voir la file » and is open again. A creation whose webhook timed out after
+   « création en échec — voir la file » and is open again. A creation that succeeded but whose re-read or link save failed reads « salle créée, lien non enregistré » and is **never offered again** (the room exists). « Créer » is refused while the sync is incomplete (`CONTROLE_SYNC_STATE`): the exact-name check runs on local rooms, which may then be partial. A creation whose webhook timed out after
    the room landed shows as a failure while the room exists; it appears at the next sync — check
    before creating it again.
 3. **Résultats** — the check, filters, ticks, « Corriger la sélection », and the leaver list.

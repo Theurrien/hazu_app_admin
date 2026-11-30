@@ -31,11 +31,18 @@ export type TemplatesState =
   | { status: 'error'; error: string };
 
 /** What a panel needs to offer « Créer dans Hazu ». */
+/**
+ * pending: the task is queued or running. failed: the task failed (a retry is offered).
+ * created: the room was created but re-reading or saving the link failed — it exists in Hazu, so
+ * creation is never offered again for this value; the operator picks it (or syncs first).
+ */
+export type CreationStatus = 'pending' | 'failed' | 'created';
+
 export interface RoomCreation {
   /** Category folder of this type found; without it nothing can be created. */
   available: boolean;
   /** value key → its creation task's state; a value with none was never created here. */
-  status: Map<string, 'pending' | 'failed'>;
+  status: Map<string, CreationStatus>;
   templates: TemplatesState;
   loadTemplates: () => void;
   onCreate: (key: string, label: string, name: string, templateId: string) => void;
@@ -276,7 +283,8 @@ export function RoomCorrespondencePanel({ category, values, resolutions, candida
             const showForm = !resolved && !pending && creatingFor === key && !!creation;
             const showPicker = !pending && !showForm && (!resolved || editing === key);
             // No creation beside rooms that already carry this exact name (twins), nor for a resolved value.
-            const canCreate = !!creation?.available && !resolved && twins.length === 0;
+            const canCreate =
+              !!creation?.available && !resolved && twins.length === 0 && createState !== 'created';
             const initialId =
               res.kind === 'open' || res.kind === 'stale' ? res.suggestionId : id;
             return (
@@ -296,6 +304,11 @@ export function RoomCorrespondencePanel({ category, values, resolutions, candida
                   </span>
                   {!resolved && createState === 'failed' && (
                     <span className="text-xs text-red-700">création en échec — voir la file</span>
+                  )}
+                  {!resolved && createState === 'created' && (
+                    <span className="text-xs text-red-700">
+                      salle créée, lien non enregistré — choisissez-la (ou synchronisez d'abord)
+                    </span>
                   )}
                   {target && <span className="text-gray-700">→ {roomLabel(target, candidates)}</span>}
                   {resolved && editing !== key && (
